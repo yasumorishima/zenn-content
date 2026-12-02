@@ -1,76 +1,87 @@
 ---
-title: "GAS の承認切れが続いたので、Google の OAuth の上限を公式文書で調べた"
+title: "GAS を標準の GCP プロジェクトにつないだら承認切れが続いたので、公式文書で原因を調べた"
 emoji: "🔑"
 type: "tech"
 topics: ["googleappsscript", "gas", "oauth", "googlecloud", "googleworkspace"]
-published: false
+published: true
 ---
 
-1 つの Google アカウントで、複数の Google Apps Script（GAS）を、1 つの標準の Google Cloud プロジェクト（以下、標準プロジェクト）につないで動かしています。その中の Web アプリで、承認が切れるようになりました。1 本を承認し直すと、今度は別の 1 本が切れます。
+Google Apps Script（GAS）は、ふつうに作ると Google Cloud（GCP）のプロジェクトを意識しません。GAS が裏で自動のプロジェクト（デフォルトのプロジェクト）を作って使うからです。
 
-同じアカウントには、標準プロジェクトにつないでいない GAS もたくさんあります。こちらでは承認切れは起きていません。
+ログを Cloud コンソールで見たいなどの理由で、自分で作った GCP プロジェクト（標準のプロジェクト）に GAS をつなぐこともできます。GAS の「プロジェクトの設定」で、GCP プロジェクトの番号を入れる操作です。
+
+複数の GAS を、1 つの標準のプロジェクトに順につないだところ、つないだ GAS の Web アプリで承認が切れるようになりました。1 本を承認し直すと、今度は別の 1 本が切れます。標準のプロジェクトにつないでいない GAS では、承認切れは起きていません。
 
 原因を Google の公式文書で調べた記録です。引用は 2026 年 12 月 2 日に読んだ英語版のページからです。
 
-## Google の OAuth の文書に書いてあること
+## 標準のプロジェクトへつなぐと、そのプロジェクトの既存の承認もやり直しになる
 
-アプリを承認すると、そのアプリ（OAuth クライアント）とアカウントの組に「リフレッシュトークン」が発行されます。アプリは誰も操作していないときでも、このトークンを使ってアクセスし続けられます。OAuth クライアントは、Google Cloud プロジェクトの中で作られるものです。
+GAS の公式文書 [Google Cloud projects](https://developers.google.com/apps-script/guides/cloud-platform-projects) の「Effects of switching to a different standard Cloud project」に、GAS をデフォルトのプロジェクトから、または別の標準のプロジェクトへ切り替えたとき（「If you switch your script from a default project or to a different standard project」）に起きることが書かれています。
 
-[Using OAuth 2.0 to Access Google APIs](https://developers.google.com/identity/protocols/oauth2) の「Refresh token expiration」には、このトークンの数の上限が 2 つ書かれています。
+> All users who have previously authorized the script must re-authorize. In most cases, all users who have previously authorized apps associated with the new project must also re-authorize.
 
-1 つめは、**クライアントごとに 1 アカウント 100 個**です。
+1 つめの文は、つないだ GAS 自身の承認がやり直しになる、ということです。
 
-> There is currently a limit of 100 refresh tokens per Google Account per OAuth 2.0 client ID. If the limit is reached, creating a new refresh token automatically invalidates the oldest refresh token without warning.
+2 つめの文は、**つなぎ先のプロジェクトにすでに結びついているアプリを承認していた人も、多くの場合やり直しになる**、ということです。
 
-2 つめは、**すべてのクライアントを合わせたアカウント全体の上限**です。数字は公開されていません。
-
-> There is also a larger limit on the total number of refresh tokens a user account or service account can have across all clients. Most normal users won't exceed this limit but a developer's account used to test an implementation might.
-
-全体の上限を超えたときは、古いトークンから使えなくなります（[Using OAuth 2.0 for Web Server Applications](https://developers.google.com/identity/protocols/oauth2/web-server)）。
-
-> If your application requests too many refresh tokens, it may run into these limits, in which case older refresh tokens will stop working.
+これを今回の手順に当てはめると、次のようになります。
 
 ```mermaid
-flowchart LR
-  A["新しいクライアントを承認"] --> B["リフレッシュトークンが 1 つ増える"]
-  B --> C{"アカウント全体の上限を<br/>超えたか"}
-  C -->|超えていない| D["何も起きない"]
-  C -->|超えた| E["古いトークンから<br/>使えなくなる"]
-  E --> F["前に承認したクライアントが<br/>承認エラーで止まる"]
+flowchart TB
+  A["GAS 1 を標準のプロジェクトへつなぐ"] --> A2["GAS 1 を承認し直す"]
+  A2 --> B["GAS 2 を同じプロジェクトへつなぐ"]
+  B --> B2["GAS 2 の承認がやり直し<br/>＋ 多くの場合 GAS 1 もやり直し"]
+  B2 --> C["GAS 3 を同じプロジェクトへつなぐ"]
+  C --> C2["GAS 3 の承認がやり直し<br/>＋ 多くの場合 GAS 1・2 もやり直し"]
 ```
 
-回避策として、次の一文があります。
+1 本ずつつないでいくと、つなぐたびに、すでにつないだ GAS の承認も多くの場合やり直しになる、と読めます。つないでいる途中で承認切れが続いたことは、これで説明できます。
+
+ただ、「1 本を承認し直すと、別の 1 本が切れる」ことまでは、この公式の記述には書かれていません。こちらに近いのは、次の節の開発者フォーラムの報告です。
+
+同じ節には、次のことも書かれています。
+
+> You can't switch a script back to a default project. Apps Script deletes default projects after you set the script to use a standard project.
+
+標準のプロジェクトへつないだ GAS は、デフォルトのプロジェクトには戻せません。
+
+## 同じ GCP プロジェクトのクライアントは、トークンが連動するという報告
+
+承認に使われる OAuth クライアントについて、Google の [OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies) には次のように書かれています。
+
+> If you use Apps Script, OAuth clients are automatically created on your behalf, and you are still subject to the policies on this page.
+
+GAS では、OAuth クライアントは自分で作らなくても自動で作られます。標準のプロジェクトにつないだ GAS が、そのプロジェクトの中でクライアントを 1 つ共有するのか、GAS ごとに別なのかは、読んだ範囲の公式文書には書かれていませんでした。
+
+公式文書ではありませんが、Google の開発者フォーラムに、今回の症状に近い報告がありました。
+
+https://discuss.google.dev/t/multiple-oauth-clients-in-the-same-google-cloud-project-revoking-each-others-token/293608
+
+2025 年 12 月の投稿「Multiple OAuth clients in the same Google Cloud project revoking each other's token」です。
+
+- 投稿者は、GAS で作った Gmail アドオンを GCP プロジェクトにつないでいました。そのプロジェクトには OAuth クライアントが 2 つありました。1 つは GAS 用に自動で作られたもの（「the auto generated client to be used by the App Script project」）、もう 1 つは自社のサーバーが使うものです
+- サーバー側のトークンを取り消すと、GAS 側のトークンも無効になりました
+- 直せたのは、GCP プロジェクトを 2 つに分け、それぞれに OAuth クライアントと同意画面を持たせたときだけだった、とのことです
+
+これへの回答（回答者に Google の社員の印は見当たりませんでした）は、次のとおりです。
+
+> Yes, this is expected when multiple OAuth clients in the same Cloud project share the same OAuth consent screen and scopes for the same Google account. Tokens are tied to the user’s grant for that project, not strictly to the individual client ID, so revoking one grant will invalidate all tokens issued under that consent for the user.
+
+同じ Cloud プロジェクトで、同じ同意画面とスコープを使うクライアントは、トークンがクライアントごとではなく、そのプロジェクトへの承認に結びつく、という説明です。切り離したいなら、同意画面を分ける、つまりプロジェクトを分けるのがふつうのやり方だ、とも書かれています。
+
+今回は、複数の GAS を 1 つの標準のプロジェクトにつなぎ、同意画面も 1 つです。この回答のとおりなら、1 本の承認のし直しが同じプロジェクトのほかの GAS のトークンに響くことはありえます。ただし、公式文書では確かめられていません。
+
+## Google の OAuth 全体の上限（参考）
+
+Google の OAuth の説明 [Using OAuth 2.0 to Access Google APIs](https://developers.google.com/identity/protocols/oauth2) の「Refresh token expiration」には、リフレッシュトークンの数に上限があることも書かれています。クライアントごとに 1 アカウント 100 個で、ほかにアカウント全体の上限があります（数字は書かれていません）。回避策として「1 つのアカウントで承認するクライアントを 15〜20 個に抑える」とあります。
 
 > If you need to authorize multiple programs, machines, or devices, one workaround is to limit the number of clients that you authorize per Google Account to 15 or 20.
 
-1 つの Google アカウントで承認する OAuth クライアントを 15〜20 個に抑える、というものです。15〜20 を超えたら必ず切れる、という上限ではありません。同じ節には「Workspace の管理者なら、管理者権限を持つユーザーを増やし、一部のクライアントはそちらで承認する」という方法も書かれています。
+これは OAuth 全体の話で、GAS の文書には出てきません。デフォルトのプロジェクトの GAS が 15〜20 本より多くても承認は切れていないので、今回の原因としては、上の「標準のプロジェクトへつなぐと既存の承認もやり直しになる」のほうが直接当てはまると考えています。
 
-## Apps Script の文書に書いてあること
+## 今回の件で分かったこと
 
-[Google Cloud projects](https://developers.google.com/apps-script/guides/cloud-platform-projects) に、標準プロジェクトについて次のことが書かれています。
-
-- 標準プロジェクトにつないでいない GAS には、裏で Cloud プロジェクトが作られる（「When you create an Apps Script project, it creates a default Cloud project that operates in the background.」）
-- 複数の GAS が、同じ標準プロジェクトを使える（「Multiple script projects and other apps can share the same standard project.」）
-- 標準プロジェクトの GAS を承認するとき、画面にはスクリプト名でなくプロジェクト名が出る（「the Cloud project name is used to identify the script (not the script project name)」）
-- 標準プロジェクトへ切り替えると、承認のやり直しが要ることがある（「Switching later can cause complications, like requiring your users to re-authorize.」）
-- 標準プロジェクトへ切り替えたあと、元のプロジェクトには戻せない（「you can't switch back to use a default project」）
-
-## 公式文書に書いていないこと
-
-読んだ範囲では、次のことは見つかりませんでした。
-
-- GAS の承認が、上の OAuth の上限にどう数えられるか。標準プロジェクトにつないだ GAS も、つないでいない GAS も、どちらも書かれていません
-- 同じ標準プロジェクトにつないだ複数の GAS が、1 つの OAuth クライアントを共有するのか、スクリプトごとに別なのか
-- アカウント全体の上限の数字と、上限まであといくつかを確かめる方法
-
-## 今回の件で言えること
-
-- 「1 本承認し直すと、別の 1 本が切れる」という症状は、OAuth の上限の説明と矛盾しません。ただ、標準プロジェクトの GAS の承認切れがこの上限によるものだと示す公式の記述はありません。原因の候補の 1 つ、というところまでです
-- 標準プロジェクトにつないでいない GAS は、15〜20 本よりずっと多く使っていても承認が切れていません。15〜20 個の目安を、GAS 全部にそのまま当てはめることはできません
-- 確かめる手がかりは、[Google アカウントのサードパーティ接続の画面](https://myaccount.google.com/connections)です。承認済みのクライアントが並ぶので、標準プロジェクトの GAS がプロジェクト名の 1 件にまとまっているのか、スクリプトごとに分かれているのかを見ます
-
-## まとめ
-
-- Google の OAuth には、クライアントごと（100 個）とアカウント全体（数字は非公開）のリフレッシュトークンの上限があり、回避策として「1 つのアカウントで承認する OAuth クライアントを 15〜20 個に抑える」と書かれていました
-- Apps Script の文書には、GAS の承認がこの上限にどう数えられるかは書かれていませんでした
-- 標準プロジェクトの Web アプリで起きた承認切れの原因は、公式文書だけでは確定できませんでした
+- 標準のプロジェクトへ GAS をつなぐと、その GAS の承認はやり直しになります。多くの場合、そのプロジェクトにすでにつないだ GAS の承認もやり直しになります（公式文書の記述）
+- 複数の GAS を 1 本ずつ同じプロジェクトへつなぐと、つなぐたびに、多くの場合、前につないだ GAS の承認もやり直しになる、と読みました。あとから同じプロジェクトに GAS を足したときも同じです
+- 同じプロジェクトの OAuth クライアントは、トークンがプロジェクトへの承認に結びついて連動する、という報告が開発者フォーラムにあります。切り離すならプロジェクトを分ける、という回答でした（公式文書ではありません）
+- つないだ GAS は、デフォルトのプロジェクトには戻せません（公式文書の記述）
